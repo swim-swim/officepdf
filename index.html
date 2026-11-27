@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- 🔒 通信禁止：このページは自分以外のどこにもデータを送れません（connect-src 'none'） -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'none'; worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f6f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>OfficePDF — Excel・Word・PowerPointを一括PDF化</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<style id="page-style">@page{size:A4;margin:10mm}</style>
+<style id="dyn-style"></style>
+</head>
+<body>
+<header class="ui">
+  <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><h1>OfficePDF</h1></div>
+  <p class="lead">Excel・Word・PowerPoint を<b>全シート・全スライド</b>まとめてPDFに</p>
+  <p class="safe">🔒 ファイルはこの端末の中だけで処理され、<b>どこにも送信されません</b>。通信はブラウザの設定で禁止しています（機内モードでも動きます）。</p>
+</header>
+
+<main class="ui">
+  <section class="box">
+    <input id="file" type="file" multiple hidden
+      accept=".xlsx,.xlsm,.docx,.docm,.pptx,.pptm,.ppsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+    <button id="pick" class="btn big">＋ ファイルを選ぶ</button>
+    <p class="hint">複数まとめて選べます（.xlsx / .docx / .pptx）。PCならドラッグ＆ドロップもOK。</p>
+    <p id="compat" class="msg bad" hidden>このブラウザは古いため動きません。Safari / Chrome を最新版にしてください。</p>
+    <p id="empty" class="hint">まだファイルがありません</p>
+    <div class="row"><span id="count"></span><button id="clear" class="btn sm ghost" hidden>すべて削除</button></div>
+    <ul id="files"></ul>
+  </section>
+
+  <details class="box opt" open>
+    <summary>オプション</summary>
+    <label><input type="checkbox" id="o-hidden"> 非表示のシート／スライドも含める</label>
+    <label><input type="checkbox" id="o-fit"> Excel：各シートを1ページに収める</label>
+    <label><input type="checkbox" id="o-ignore"> Excel：印刷範囲を無視（シート全体）</label>
+    <label><input type="checkbox" id="o-sheetname"> Excel：シート名を上に表示</label>
+    <div class="grid">
+      <label>用紙 <select id="o-paper"><option value="A4">A4</option><option value="A3">A3</option><option value="JIS-B5">B5</option><option value="letter">レター</option></select></label>
+      <label>Excel/Wordの向き <select id="o-orient"><option value="auto">自動</option><option value="portrait">縦</option><option value="landscape">横</option></select></label>
+    </div>
+  </details>
+
+  <section class="box go">
+    <button id="print-all" class="btn big primary" disabled>📄 まとめて1つのPDFにする</button>
+    <p class="hint">ファイルごとに分けたいときは、各ファイルの「PDF」ボタンを押してください。</p>
+    <p id="tip" class="tip"></p>
+  </section>
+
+  <h2 class="pv">プレビュー</h2>
+</main>
+
+<div id="preview"><div id="output"></div></div>
+
+<footer class="ui">
+  <p>スマホ版はブラウザだけで変換する簡易版です。レイアウトが崩れる場合は <a href="https://github.com/swim-swim/officepdf#pc版" rel="noopener">PC版</a> をお使いください。</p>
+  <p><a href="https://github.com/swim-swim/officepdf" rel="noopener">ソースコード（GitHub）</a></p>
+</footer>
+
+<script src="js/core.js"></script>
+<script src="js/xlsx.js"></script>
+<script src="js/docx.js"></script>
+<script src="js/pptx.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
