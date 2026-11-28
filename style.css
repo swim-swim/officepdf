@@ -53,7 +53,9 @@ footer a{color:var(--g)}
 table.xl{border-collapse:collapse;table-layout:fixed;line-height:1.25}
 table.xl td{padding:0 2px;white-space:nowrap;overflow:visible;vertical-align:bottom;font-size:inherit}
 table.xl td.n{text-align:right}
-table.xl td.m{overflow:hidden}
+table.xl td.m,table.xl td.clip,table.xl td.n{overflow:hidden}
+table.xl .w{overflow:hidden}
+:where(table.xl.grid) td{border:0.5px solid #bfbfbf}
 table.xl tr{break-inside:avoid}
 .xl-img{position:absolute;object-fit:fill}
 .xl-text{border:1px solid #888;background:#fff;font-size:10pt;padding:2px 4px;white-space:pre-wrap;overflow:hidden}
@@ -88,6 +90,7 @@ svg.chart{display:block;background:#fff}
   .page{box-shadow:none;margin:0;break-before:page;overflow:visible}
   .page.first{break-before:auto}
   .page:not(.flow){break-inside:avoid}
+  table.xl tr.brk{break-before:page}
   body.one .file:not(.sel){display:none}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }

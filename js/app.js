@@ -94,7 +94,7 @@ async function renderAll() {
       const group = document.createElement('div');
       group.className = 'file';
       group.dataset.id = f.id;
-      group.innerHTML = res.sections.map(s => `<div class="page ${s.flow ? 'flow' : ''}" data-kind="${f.kind}" data-orient="${s.orient}" data-fit="${s.fit}"><div class="inner">${s.html}</div></div>`).join('');
+      group.innerHTML = res.sections.map(s => `<div class="page ${s.flow ? 'flow' : ''}" data-kind="${f.kind}" data-orient="${s.orient}" data-fit="${s.fit}" data-scale="${s.scale || 1}" data-center="${s.center ? 1 : ''}"><div class="inner">${s.html}</div></div>`).join('');
       out.appendChild(group);
       if (!res.sections.length) f.notes.push('出力する内容がありません');
       f.status = '';
@@ -148,10 +148,11 @@ async function layout() {
     if (p.dataset.fit === 'page') {
       z = Math.min(box.w / nat.w, box.h / nat.h);
       if (p.dataset.kind !== 'ppt') z = Math.min(1, z);
-    } else z = Math.min(1, box.w / nat.w);
+    } else z = Math.min(parseFloat(p.dataset.scale) || 1, box.w / nat.w);
     if (!isFinite(z) || z <= 0) z = 1;
     p.firstElementChild.style.zoom = z;
     p.style.width = box.w + 'px';
+    p.style.paddingLeft = p.dataset.center ? Math.max(0, (box.w - nat.w * z) / 2) + 'px' : '';
     if (!p.classList.contains('flow')) p.style.minHeight = '';
     p.classList.toggle('pg-land', orient === 'landscape');
     p.classList.toggle('pg-port', orient !== 'landscape');

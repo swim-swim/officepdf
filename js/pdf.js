@@ -249,18 +249,19 @@ function breakPoints(inner, z) {
     soft.add(Math.round((r.bottom - IR.top) * z * 10) / 10);
     if (el.tagName === 'P' || el.tagName === 'TABLE') soft.add(Math.round((r.top - IR.top) * z * 10) / 10);
   }
-  for (const el of inner.querySelectorAll('.pbr')) hard.push((el.getBoundingClientRect().top - IR.top) * z);
+  for (const el of inner.querySelectorAll('.pbr, tr.brk')) hard.push((el.getBoundingClientRect().top - IR.top) * z);
   return { soft: [...soft].sort((a, b) => a - b), hard: hard.sort((a, b) => a - b) };
 }
-function slices(total, pageH, bp) {
+function slices(total, pageH, bp, nextH = pageH) {
   const out = [];
   let pos = 0;
   while (pos < total - 1) {
-    let end = pos + pageH;
+    const ph = out.length ? nextH : pageH;
+    let end = pos + ph;
     const hb = bp.hard.find(v => v > pos + 1 && v <= end);
     if (hb != null) end = hb;
     else if (end < total) {
-      const cand = bp.soft.filter(v => v > pos + pageH * 0.4 && v <= end);
+      const cand = bp.soft.filter(v => v > pos + ph * 0.4 && v <= end);
       if (cand.length) end = cand[cand.length - 1];
     }
     end = Math.min(end, total);
@@ -310,7 +311,17 @@ async function buildPdf(pageEls, paper, onProgress) {
         const total = inner.scrollHeight * z;
         await prepareOps(ops);
         const fits = p.dataset.fit === 'page' || (total <= printH + 2 && !bp.hard.length);
-        const sl = fits ? [[0, total]] : slices(total, printH, bp);
+        // 印刷タイトル（毎ページ繰り返す見出し行）
+        const IR0 = inner.getBoundingClientRect();
+        const ttl = Array.from(inner.querySelectorAll('table.xl tr.ttl'));
+        let headTop = 0, headH = 0;
+        if (ttl.length && inner.querySelectorAll('table.xl').length === 1) {
+          const a = ttl[0].getBoundingClientRect(), b = ttl[ttl.length - 1].getBoundingClientRect();
+          headTop = (a.top - IR0.top) * z; headH = (b.bottom - a.top) * z;
+          if (headH > printH * 0.5) headH = 0;
+        }
+        const sl = fits ? [[0, total]] : slices(total, printH, bp, printH - headH);
+        let si = 0;
         for (const [y0, y1] of sl) {
           const cv = document.createElement('canvas');
           cv.width = Math.round(paperW * PDF_DPR); cv.height = Math.round(paperH * PDF_DPR);
@@ -319,9 +330,17 @@ async function buildPdf(pageEls, paper, onProgress) {
           ctx.scale(PDF_DPR, PDF_DPR);
           // 中央寄せ（スライド・1ページに収めたシート）
           const contentW = inner.scrollWidth * z;
-          const dx = p.dataset.kind === 'ppt' ? Math.max(0, (printW - contentW) / 2) : 0;
+          const dx = p.dataset.kind === 'ppt' || p.dataset.center ? Math.max(0, (printW - contentW) / 2) : 0;
           const dy = p.dataset.kind === 'ppt' ? Math.max(0, (printH - total) / 2) : 0;
           ctx.translate(mg + dx, mg + dy);
+          if (si++ > 0 && headH > 0 && y0 > headTop + headH - 1) {
+            ctx.save();
+            ctx.beginPath(); ctx.rect(-1, 0, printW + 2, headH); ctx.clip();
+            ctx.translate(0, -headTop); ctx.scale(z, z);
+            drawOps(ctx, ops);
+            ctx.restore();
+            ctx.translate(0, headH);
+          }
           ctx.beginPath(); ctx.rect(-1, 0, printW + 2, y1 - y0 + 0.5); ctx.clip();
           ctx.translate(0, -y0);
           ctx.scale(z, z);

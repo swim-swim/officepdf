@@ -141,10 +141,11 @@ async function xlWorkbook(zip) {
     path: (rels[rAt(s, 'id')] || {}).target, chartsheet: ((rels[rAt(s, 'id')] || {}).type || '').endsWith('/chartsheet'),
   }));
   for (const dn of all(wb, 'definedName')) {
-    if (at(dn, 'name') === '_xlnm.Print_Area' && at(dn, 'localSheetId') != null) {
-      const sh = sheets[+at(dn, 'localSheetId')];
-      if (sh) sh.printArea = dn.textContent;
-    }
+    if (at(dn, 'localSheetId') == null) continue;
+    const sh = sheets[+at(dn, 'localSheetId')];
+    if (!sh) continue;
+    if (at(dn, 'name') === '_xlnm.Print_Area') sh.printArea = dn.textContent;
+    if (at(dn, 'name') === '_xlnm.Print_Titles') sh.printTitles = dn.textContent;
   }
   const pr = all(wb, 'workbookPr')[0];
   return { sheets, d1904: pr && /^(1|true)$/.test(at(pr, 'date1904') || '') };
@@ -231,14 +232,11 @@ async function renderXlsx(zip, opt, urls, report) {
   const media = await loadMedia(zip, 'xl/media/', urls);
   const sst = [];
   const sd = await zip.xml('xl/sharedStrings.xml');
-  if (sd) for (const si of kids(sd.documentElement, 'si')) {
-    let s = '';
-    for (const c of si.children) {
-      if (c.localName === 't') s += c.textContent;
-      else if (c.localName === 'r') { const t = kid(c, 't'); if (t) s += t.textContent; }
-    }
-    sst.push(s);
-  }
+  if (sd) for (const si of kids(sd.documentElement, 'si')) sst.push(siRich(si, theme));
+  // 列幅の基準（標準フォントの数字1文字の幅）：日本語フォントは約8px、Calibri等は約7px（11pt時）
+  const fz = S.fonts[0] || {};
+  const jpFont = /[^\x00-\x7f]|gothic|mincho|meiryo|yu |osaka|hiragino/i.test(fz.name || '');
+  S.mdw = Math.max(5, Math.round((fz.sz || 11) * (jpFont ? 8 : 7) / 11));
   const uid = 'wb' + Math.random().toString(36).slice(2, 8);
   const f0 = S.fonts[0] || { sz: 11, name: 'Calibri' };
   let css = `.${uid} table.xl{font-size:${f0.sz}pt;font-family:${fontStack([f0.name, theme.fonts.minorFont && theme.fonts.minorFont.ea], theme, false)}}`;
@@ -252,12 +250,46 @@ async function renderXlsx(zip, opt, urls, report) {
       const res = await renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid);
       if (!res) { notes.push(`「${sh.name}」は空のシートのため出力しません`); continue; }
       if (res.note) notes.push(res.note);
-      sections.push({ html: `<div class="${uid}">${opt.sheetName ? `<div class="sheet-name">${esc(sh.name)}</div>` : ''}${res.html}</div>`, orient: res.orient, fit: res.fit, label: sh.name });
+      sections.push({ html: `<div class="${uid}">${opt.sheetName ? `<div class="sheet-name">${esc(sh.name)}</div>` : ''}${res.html}</div>`, orient: res.orient, fit: res.fit, scale: res.scale, center: res.center, label: sh.name });
     } catch (e) {
       notes.push(`「${sh.name}」を読めませんでした（${e.message}）`);
     }
   }
   return { css, sections, notes };
+}
+
+function siRich(si, theme) {
+  let text = '', html = '', rich = false;
+  for (const c of si.children) {
+    if (c.localName === 't') { text += c.textContent; html += esc(c.textContent); }
+    else if (c.localName === 'r') {
+      const t = kid(c, 't'); if (!t) continue;
+      text += t.textContent;
+      const pr = kid(c, 'rPr');
+      if (!pr) { html += esc(t.textContent); continue; }
+      rich = true;
+      const st = [`font-weight:${onOff(kid(pr, 'b')) ? 'bold' : 'normal'}`, `font-style:${onOff(kid(pr, 'i')) ? 'italic' : 'normal'}`];
+      const sz = at(kid(pr, 'sz'), 'val'); if (sz) st.push(`font-size:${num(sz)}pt`);
+      const col = xlColor(kid(pr, 'color'), theme); if (col) st.push('color:' + col);
+      const u = kid(pr, 'u'), k = kid(pr, 'strike');
+      const dec = [u && at(u, 'val') !== 'none' && 'underline', k && onOff(k) && 'line-through'].filter(Boolean);
+      if (dec.length) st.push('text-decoration:' + dec.join(' '));
+      const va = at(kid(pr, 'vertAlign'), 'val');
+      if (va === 'superscript' || va === 'subscript') st.push(`vertical-align:${va === 'superscript' ? 'super' : 'sub'};font-size:smaller`);
+      html += `<span style="${esc(st.join(';'))}">${esc(t.textContent)}</span>`;
+    }
+  }
+  return { text, html: rich ? html : null };
+}
+
+/** 表示形式の [Red] などの色 */
+function fmtColor(code, v) {
+  if (!code || !/\[/.test(code)) return null;
+  const secs = code.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  const sec = v < 0 && secs.length > 1 ? secs[1] : v === 0 && secs.length > 2 ? secs[2] : secs[0];
+  const m = /\[(Red|赤|Blue|青|Green|緑|Magenta|紫|Cyan|水|Yellow|黄|Black|黒|White|白)\]/i.exec(sec);
+  if (!m) return null;
+  return { red: '#FF0000', 赤: '#FF0000', blue: '#0000FF', 青: '#0000FF', green: '#008000', 緑: '#008000', magenta: '#FF00FF', 紫: '#FF00FF', cyan: '#00FFFF', 水: '#00FFFF', yellow: '#FFFF00', 黄: '#FFFF00', black: '#000000', 黒: '#000000', white: '#FFFFFF', 白: '#FFFFFF' }[m[1].toLowerCase()] || null;
 }
 
 async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
@@ -297,8 +329,8 @@ async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
       if (ref) { const p = parseRef(ref); col = p ? p.c : ci + 1; } else col = ci + 1;
       ci = col;
       const s = +(at(c, 's') || 0), t = at(c, 't'), vEl = kid(c, 'v');
-      let text = '', isNum = false;
-      if (t === 's') text = sst[+(vEl && vEl.textContent)] ?? '';
+      let text = '', isNum = false, html = null, color = null;
+      if (t === 's') { const e = sst[+(vEl && vEl.textContent)]; text = e ? e.text : ''; html = e ? e.html : null; }
       else if (t === 'inlineStr') text = all(kid(c, 'is'), 't').map(x => x.textContent).join('');
       else if (t === 'str' || t === 'e') text = vEl ? vEl.textContent : '';
       else if (t === 'b') text = vEl && vEl.textContent === '1' ? 'TRUE' : 'FALSE';
@@ -308,9 +340,10 @@ async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
         const x = S.xfs[s] || { numFmtId: '0' };
         const code = S.numFmts[x.numFmtId] || XL_BUILTIN[x.numFmtId] || 'General';
         try { text = fmtNumber(v, code, wb.d1904); } catch (_) { text = fmtGeneral(v); }
+        color = fmtColor(code, v);
       }
       if (text === '' && !styledMeaningful(s)) { if (s) cells.set(r * 20000 + col, { text: '', s, isNum }); continue; }
-      cells.set(r * 20000 + col, { text, s, isNum });
+      cells.set(r * 20000 + col, { text, s, isNum, html, color });
       if (r > maxR) maxR = r;
       if (col > maxC) maxC = col;
     }
@@ -362,7 +395,22 @@ async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
     if ((fh == null || fh === '1') && (fw == null || fw === '1')) fit = 'page';
   }
   const orientAttr = ps && at(ps, 'orientation');
-  const colPx = c => colHidden[c] ? 0 : Math.round(((colW[c] ?? defColW) * 7 + 5));
+  const mdw = S.mdw || 7;
+  const baseW = num(at(fp, 'baseColWidth'), 8);
+  const defPx = fp && at(fp, 'defaultColWidth') && num(at(fp, 'defaultColWidth')) >= baseW + 0.9
+    ? Math.round(num(at(fp, 'defaultColWidth')) * mdw)
+    : Math.ceil(((fp && at(fp, 'defaultColWidth') ? num(at(fp, 'defaultColWidth')) : baseW) * mdw + 5) / 8) * 8;
+  const colPx = c => colHidden[c] ? 0 : (colW[c] != null ? Math.round(colW[c] * mdw) : defPx);
+  const scale = fit === 'width' && ps && at(ps, 'scale') && !(spr && /^(1|true)$/.test(at(spr, 'fitToPage') || '')) ? Math.min(4, Math.max(0.1, num(at(ps, 'scale'), 100) / 100)) : 1;
+  const po = kid(ws, 'printOptions');
+  const gridLines = po && /^(1|true)$/.test(at(po, 'gridLines') || '');
+  const center = po && /^(1|true)$/.test(at(po, 'horizontalCentered') || '');
+  const breaks = new Set(all(kid(ws, 'rowBreaks'), 'brk').map(b => +at(b, 'id')));
+  let titles = null;
+  if (sh.printTitles) {
+    const m = /\$?(\d+):\$?(\d+)/.exec(sh.printTitles.split(',').find(x => /\$?\d+:\$?\d+\s*$/.test(x.replace(/^.*!/, ''))) || '');
+    if (m) titles = { r1: +m[1], r2: +m[2] };
+  }
   const rowPt = r => rowHidden[r] ? 0 : (rowH[r] ?? defRowH);
   const mergeAt = new Map(), covered = new Set();
   for (const m of merges) {
@@ -372,6 +420,8 @@ async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
 
   let html = '';
   for (const R of ranges) {
+    // 印刷タイトル行（毎ページ繰り返す見出し）：範囲の先頭にあればそれを、範囲より上なら先頭に追加して見出しにする
+    const tMode = titles && ranges.length === 1 ? (titles.r2 < R.r1 ? 'above' : titles.r1 >= R.r1 && titles.r2 <= R.r2 ? 'inside' : null) : null;
     let tw = 0;
     const colX = {};
     let cg = '<colgroup>';
@@ -380,12 +430,17 @@ async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
     colX[R.c2 + 1] = tw;
     let body = '', y = 0;
     const rowY = {};
-    for (let r = R.r1; r <= R.r2; r++) {
-      rowY[r] = y;
+    const rowOrder = [];
+    if (tMode === 'above') for (let r = titles.r1; r <= titles.r2; r++) rowOrder.push([r, true]);
+    for (let r = R.r1; r <= R.r2; r++) rowOrder.push([r, tMode === 'inside' && r >= titles.r1 && r <= titles.r2]);
+    const hasText = (r, c) => { const k = r * 20000 + c; if (covered.has(k) || mergeAt.has(k)) return true; const x = cells.get(k); return !!(x && x.text !== ''); };
+    for (const [r, isTitle] of rowOrder) {
+      if (!(tMode === 'above' && isTitle)) rowY[r] = y;
       const h = rowPt(r);
       if (!h) continue;
       y += h * 4 / 3;
-      let tr = `<tr style="height:${h}pt">`;
+      const trc = [breaks.has(r - 1) && r > R.r1 && !(tMode === 'above' && isTitle) ? 'brk' : '', isTitle ? 'ttl' : ''].filter(Boolean).join(' ');
+      let tr = `<tr style="height:${h}pt"${trc ? ` class="${trc}"` : ''}>`;
       for (let c = R.c1; c <= R.c2; c++) {
         if (colHidden[c]) continue;
         const k = r * 20000 + c;
@@ -401,8 +456,19 @@ async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
           if (rs > 1) span += ` rowspan="${rs}"`;
         }
         const s = cell ? cell.s : (colStyle[c] || 0);
-        const cls = `x${s}${cell && cell.isNum ? ' n' : ''}${m ? ' m' : ''}`;
-        tr += `<td class="${cls}"${span}>${cell ? esc(cell.text) : ''}</td>`;
+        const xf = S.xfs[s] || {};
+        let clip = false;
+        if (cell && cell.text !== '' && !cell.isNum && !xf.wrap && !m) {
+          let nc = c + 1; while (nc <= R.c2 && colHidden[nc]) nc++;
+          clip = nc <= R.c2 && hasText(r, nc);
+        }
+        const cls = `x${s}${cell && cell.isNum ? ' n' : ''}${m ? ' m' : ''}${clip ? ' clip' : ''}`;
+        let inner = cell ? (cell.html || esc(cell.text)) : '';
+        if (inner && xf.wrap) {
+          let hp = 0; for (let rr = r; rr <= (m ? Math.min(m.r2, R.r2) : r); rr++) hp += rowPt(rr);
+          inner = `<div class="w" style="max-height:${hp}pt">${inner}</div>`;
+        }
+        tr += `<td class="${cls}"${span}${cell && cell.color ? ` style="color:${cell.color}"` : ''}>${inner}</td>`;
       }
       body += tr + '</tr>';
     }
@@ -423,7 +489,7 @@ async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
       else if (a.kind === 'chart' && a.chart) over += `<div class="xl-img" style="${pos}">${await renderChart(zip, a.chart, w * 0.75, h * 0.75, { theme })}</div>`;
       else if (a.kind === 'text') over += `<div class="xl-img xl-text" style="${pos}">${esc(a.text)}</div>`;
     }
-    html += `<div class="xl-wrap" style="width:${tw}px"><table class="xl" style="width:${tw}px">${cg}<tbody>${body}</tbody></table>${over}</div>`;
+    html += `<div class="xl-wrap" style="width:${tw}px"><table class="xl${gridLines ? ' grid' : ''}" style="width:${tw}px">${cg}<tbody>${body}</tbody></table>${over}</div>`;
   }
-  return { html, orient: orientAttr === 'landscape' ? 'landscape' : orientAttr === 'portrait' ? 'portrait' : 'auto', fit, note };
+  return { html, orient: orientAttr === 'landscape' ? 'landscape' : orientAttr === 'portrait' ? 'portrait' : 'auto', fit, note, scale, center };
 }
