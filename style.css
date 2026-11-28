@@ -92,3 +92,9 @@ svg.chart{display:block;background:#fff}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 .slide svg.shp.line{inset:auto;left:0;top:0}
+.link{appearance:none;background:none;border:0;padding:0;color:var(--g);text-decoration:underline;font:inherit;cursor:pointer}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:10;padding:0 10px calc(10px + env(safe-area-inset-bottom))}
+.sheet-in{max-width:720px;margin:0 auto;background:#fff;border:1px solid var(--bd);border-radius:16px;box-shadow:0 6px 30px rgba(0,0,0,.25);padding:14px}
+.sheet-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sheet .btn.big{margin-top:10px}
+@media print{.sheet{display:none!important}}

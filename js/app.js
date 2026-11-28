@@ -180,7 +180,54 @@ function markFirst() {
   if (first) first.classList.add('first');
 }
 
-// ---------- 印刷（PDF保存）----------
+// ---------- PDFファイルを作って保存（印刷機能を使わない・標準）----------
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && 'ontouchend' in document);
+function pdfName(id) {
+  const f = id != null ? state.files.find(x => x.id == id) : null;
+  const d = new Date();
+  return (f ? f.name.replace(/\.[^.]+$/, '') : `OfficePDF_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`) + '.pdf';
+}
+async function makePdf(id) {
+  if (state.busy) return;
+  const sel = id != null ? `#output .file[data-id="${id}"] .page` : '#output .page';
+  const pages = Array.from(document.querySelectorAll(sel));
+  if (!pages.length) return;
+  state.busy = true;
+  const sheet = $('#result');
+  sheet.hidden = false;
+  $('#result-msg').textContent = 'PDFを作成中…';
+  $('#save').hidden = true;
+  try {
+    const { blob, pages: n } = await buildPdf(pages, opts().paper, (i, t) => { $('#result-msg').textContent = `PDFを作成中… ${i} / ${t}`; });
+    state.pdf = { blob, name: pdfName(id) };
+    $('#result-msg').textContent = `✅ できました：${n}ページ（${(blob.size / 1048576).toFixed(1)}MB）`;
+    $('#result-name').textContent = state.pdf.name;
+    $('#save').hidden = false;
+    if (!IS_IOS) download(blob, state.pdf.name); // Android / PC はそのままダウンロード
+  } catch (e) {
+    console.error(e);
+    $('#result-msg').textContent = '✖ PDFを作れませんでした：' + (e.message || e);
+  } finally {
+    state.busy = false;
+  }
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  const u = URL.createObjectURL(blob);
+  a.href = u; a.download = name; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+async function savePdf() {
+  if (!state.pdf) return;
+  const file = new File([state.pdf.blob], state.pdf.name, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: state.pdf.name }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  download(state.pdf.blob, state.pdf.name);
+}
+
+// ---------- 印刷画面から保存（文字を選択できるPDF。Safari/Chrome/PC向け）----------
 function doPrint(id) {
   const body = document.body;
   document.querySelectorAll('#output .file').forEach(g => g.classList.toggle('sel', id != null && g.dataset.id == id));
@@ -201,11 +248,14 @@ function init() {
   const input = $('#file');
   input.addEventListener('change', () => { if (input.files.length) addFiles(Array.from(input.files)); input.value = ''; });
   $('#pick').addEventListener('click', () => input.click());
-  $('#print-all').addEventListener('click', () => doPrint(null));
+  $('#print-all').addEventListener('click', () => makePdf(null));
+  $('#print-alt').addEventListener('click', () => doPrint(null));
+  $('#save').addEventListener('click', savePdf);
+  $('#result-close').addEventListener('click', () => { $('#result').hidden = true; });
   $('#clear').addEventListener('click', () => { state.files = []; renderList(); renderAll(); });
   $('#files').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.print) doPrint(b.dataset.print);
+    if (b.dataset.print) makePdf(b.dataset.print);
     if (b.dataset.del) { state.files = state.files.filter(f => f.id != b.dataset.del); renderList(); renderAll(); }
   });
   let t = null;
@@ -224,12 +274,9 @@ function init() {
   dz.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); if (e.dataTransfer.files.length) addFiles(Array.from(e.dataTransfer.files)); });
   window.addEventListener('beforeprint', () => { document.body.classList.add('printing'); markFirst(); });
   window.addEventListener('afterprint', () => document.body.classList.remove('printing'));
-  const ua = navigator.userAgent;
-  const tip = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document)
-    ? 'iPhone/iPad：印刷画面が開いたら、右上の共有ボタン（□↑）→「ファイルに保存」でPDFになります。'
-    : /Android/.test(ua) ? 'Android：印刷画面の上部でプリンタを「PDFとして保存」にして、PDFボタンを押してください。'
-      : 'PC：印刷画面で送信先を「PDFに保存」にしてください。';
-  $('#tip').textContent = tip;
+  $('#tip').textContent = IS_IOS
+    ? 'PDFができたら「保存・共有」→「"ファイル"に保存」でiPhoneに保存できます。'
+    : 'PDFができると自動でダウンロードされます（されない場合は「保存・共有」を押してください）。';
   if (!window.DecompressionStream) $('#compat').hidden = false;
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   renderList();

@@ -51,12 +51,21 @@
     <button id="print-all" class="btn big primary" disabled>📄 まとめて1つのPDFにする</button>
     <p class="hint">ファイルごとに分けたいときは、各ファイルの「PDF」ボタンを押してください。</p>
     <p id="tip" class="tip"></p>
+    <p class="hint"><button id="print-alt" class="link">印刷画面から保存する</button>（文字を選択・検索できるPDFになります。Safari / Chrome / PC 向け。ホーム画面のアプリでは使えません）</p>
   </section>
 
   <h2 class="pv">プレビュー</h2>
 </main>
 
 <div id="preview"><div id="output"></div></div>
+
+<div id="result" class="sheet" hidden>
+  <div class="sheet-in">
+    <div class="sheet-top"><b id="result-msg">PDFを作成中…</b><button id="result-close" class="btn sm ghost" aria-label="閉じる">✕</button></div>
+    <div id="result-name" class="hint"></div>
+    <button id="save" class="btn big primary" hidden>💾 保存・共有</button>
+  </div>
+</div>
 
 <footer class="ui">
   <p>スマホ版はブラウザだけで変換する簡易版です。レイアウトが崩れる場合は <a href="https://github.com/swim-swim/officepdf#pc版" rel="noopener">PC版</a> をお使いください。</p>
@@ -67,6 +76,7 @@
 <script src="js/xlsx.js"></script>
 <script src="js/docx.js"></script>
 <script src="js/pptx.js"></script>
+<script src="js/pdf.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
