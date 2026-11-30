@@ -12,7 +12,7 @@ OfficePDF — Excel / Word / PowerPoint を一括でPDF化する完全ローカ�
 
 使い方:
     GUI : python3 officepdf.py
-    CLI : python3 officepdf.py ファイルやフォルダ ... [--out 出力先] [-r] [--hidden] [--fit] [--ignore-print-area]
+    CLI : python3 officepdf.py ファイルやフォルダ ... [--out 出力先] [-r] [--hidden] [--no-fit] [--ignore-print-area]
 """
 
 import argparse
@@ -227,11 +227,86 @@ class LibreOfficeEngine:
         return text
 
     @staticmethod
-    def _prepare_excel(src, dst, unhide, drop_print_area, drop_hidden=False):
-        """xlsx/xlsm の一時コピーを作り、非表示解除・印刷範囲削除を行う（元ファイルは触らない）"""
+    def _fit_one_page(text):
+        """シートの印刷設定を「1ページ（横1×縦1）に合わせる」に書き換え、手動改ページを外す。
+        用紙の向きが未設定なら、表の形に合わせて縦／横を選ぶ。（一時コピーだけを書き換える）"""
+        p = r"(?:\w+:)?"
+        m = re.match(r"(?s)(.*?<%sworksheet\b[^>]*>)" % p, text)
+        if not m:
+            return text
+        # 手動改ページを削除
+        text = re.sub(r"(?s)<%s(rowBreaks|colBreaks)\b.*?</%s\1>" % (p, p), "", text)
+        text = re.sub(r"<%s(rowBreaks|colBreaks)\b[^>]*/>" % p, "", text)
+        # sheetPr > pageSetUpPr fitToPage="1"
+        sp = re.search(r"<(%s)sheetPr\b([^>]*?)(/?)>" % p, text)
+        if sp:
+            pre = sp.group(1)
+            if re.search(r"<%spageSetUpPr\b" % p, text):
+                text = re.sub(r"<(%spageSetUpPr)\b([^>]*?)(/?)>" % p,
+                              lambda k: "<%s%s fitToPage=\"1\"%s>" % (k.group(1), re.sub(r'\sfitToPage="[^"]*"', "", k.group(2)), k.group(3)), text, count=1)
+            elif sp.group(3):  # <sheetPr .../>
+                text = text.replace(sp.group(0), "<%ssheetPr%s><%spageSetUpPr fitToPage=\"1\"/></%ssheetPr>" % (pre, sp.group(2), pre, pre), 1)
+            else:
+                text = re.sub(r"</%ssheetPr>" % re.escape(pre), "<%spageSetUpPr fitToPage=\"1\"/></%ssheetPr>" % (pre, pre), text, count=1)
+        else:
+            pre = re.search(r"<(%s)worksheet\b" % p, text).group(1)
+            head = m.group(1)
+            text = head + "<%ssheetPr><%spageSetUpPr fitToPage=\"1\"/></%ssheetPr>" % (pre, pre, pre) + text[len(head):]
+        # 用紙の向き：未設定なら表の縦横比で決める
+        orient = None
+        if not re.search(r"<%spageSetup\b[^>]*\sorientation=" % p, text):
+            try:
+                dim = re.search(r'<%sdimension\b[^>]*ref="([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?"' % p, text)
+                if dim and dim.group(3):
+                    def cn(c):
+                        n = 0
+                        for ch in c:
+                            n = n * 26 + ord(ch) - 64
+                        return n
+                    c1, c2, r1, r2 = cn(dim.group(1)), cn(dim.group(3)), int(dim.group(2)), int(dim.group(4))
+                    widths = {}
+                    for cm in re.finditer(r'<%scol\b[^>]*\smin="(\d+)"[^>]*\smax="(\d+)"[^>]*\swidth="([\d.]+)"' % p, text):
+                        for i in range(int(cm.group(1)), min(int(cm.group(2)), c2) + 1):
+                            widths[i] = float(cm.group(3))
+                    w = sum(widths.get(i, 9.0) * 7 for i in range(c1, c2 + 1))
+                    h = (r2 - r1 + 1) * 20.0
+                    port = min(718 / w, 1047 / h)
+                    land = min(1047 / w, 718 / h)
+                    orient = "landscape" if land > port * 1.05 else None
+            except Exception:
+                orient = None
+        # pageSetup に fitToWidth/fitToHeight=1
+        ps = re.search(r"<(%s)pageSetup\b([^>]*?)/?>" % p, text)
+        if ps:
+            attrs = re.sub(r'\s(fitToWidth|fitToHeight|scale)="[^"]*"', "", ps.group(2))
+            if orient:
+                attrs += ' orientation="%s"' % orient
+            new = "<%spageSetup%s fitToWidth=\"1\" fitToHeight=\"1\"/>" % (ps.group(1), attrs)
+            if ps.group(0).endswith("/>"):
+                text = text.replace(ps.group(0), new, 1)
+            else:  # <pageSetup ...>...</pageSetup>（まれ）
+                text = text.replace(ps.group(0), new[:-2] + ">", 1)
+        else:
+            pre = re.search(r"<(%s)worksheet\b" % p, text).group(1)
+            tag = "<%spageSetup fitToWidth=\"1\" fitToHeight=\"1\"%s/>" % (pre, ' orientation="%s"' % orient if orient else "")
+            pm = re.search(r"<%spageMargins\b[^>]*/>" % p, text)
+            if pm:
+                text = text[:pm.end()] + tag + text[pm.end():]
+            else:
+                nxt = re.search(r"<%s(headerFooter|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b" % p, text)
+                end = re.search(r"</%sworksheet>" % p, text)
+                pos = nxt.start() if nxt else end.start()
+                text = text[:pos] + tag + text[pos:]
+        return text
+
+    @staticmethod
+    def _prepare_excel(src, dst, unhide, drop_print_area, drop_hidden=False, fit=False):
+        """xlsx/xlsm の一時コピーを作り、非表示解除・印刷範囲削除・1ページ化を行う（元ファイルは触らない）"""
         with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
             for item in zin.infolist():
                 data = zin.read(item.filename)
+                if fit and re.match(r"xl/worksheets/[^/]+\.xml$", item.filename):
+                    data = LibreOfficeEngine._fit_one_page(data.decode("utf-8")).encode("utf-8")
                 if item.filename == "xl/workbook.xml":
                     text = data.decode("utf-8")
                     if drop_hidden and not unhide:
@@ -250,10 +325,11 @@ class LibreOfficeEngine:
         try:
             tmp_in = work / ("input" + src.suffix.lower())
             ext = src.suffix.lower()
+            prepared = False
             if kind == "excel" and ext in (".xlsx", ".xlsm") and (opt["hidden"] or opt["ignore_print_area"] or opt["fit"]):
                 try:
-                    self._prepare_excel(src, tmp_in, opt["hidden"], opt["ignore_print_area"],
-                                        drop_hidden=opt["fit"])
+                    self._prepare_excel(src, tmp_in, opt["hidden"], opt["ignore_print_area"], fit=opt["fit"])
+                    prepared = opt["fit"]
                 except Exception:
                     shutil.copy2(src, tmp_in)
             else:
@@ -261,7 +337,8 @@ class LibreOfficeEngine:
 
             if kind == "excel":
                 filt, o = "calc_pdf_Export", {}
-                if opt["fit"]:
+                if opt["fit"] and not prepared:
+                    # .xls/.ods など書き換えできない形式：シート全体を1ページにする最終手段
                     o["SinglePageSheets"] = True
             elif kind == "ppt":
                 filt, o = "impress_pdf_Export", {"ExportHiddenSlides": bool(opt["hidden"])}
@@ -308,7 +385,7 @@ try {
     if ($Hidden -eq 1) { foreach ($s in $wb.Sheets) { try { if ($s.Visible -ne -1) { $s.Visible = -1 } } catch {} } }
     if ($Fit -eq 1) {
       foreach ($s in $wb.Worksheets) {
-        try { if ($s.Visible -eq -1) { $s.PageSetup.Zoom = $false; $s.PageSetup.FitToPagesWide = 1; $s.PageSetup.FitToPagesTall = 1 } } catch {}
+        try { if ($s.Visible -eq -1) { $s.ResetAllPageBreaks(); $s.PageSetup.Zoom = $false; $s.PageSetup.FitToPagesWide = 1; $s.PageSetup.FitToPagesTall = 1 } } catch {}
       }
     }
     $wb.ExportAsFixedFormat(0, $OutPath, 0, $true, [bool]$IgnorePrint)
@@ -470,6 +547,8 @@ def convert_one(engines, src, dst, info, opt):
                     warn = "スライド%d枚に対しPDF%dページ" % (exp, pages)
                 elif info["kind"] == "excel" and pages < exp:
                     warn = "空のシートがある可能性（%dシート→%dページ）" % (exp, pages)
+                elif info["kind"] == "excel" and opt["fit"] and pages > exp:
+                    warn = "1ページに収まらないシートがあります（%dシート→%dページ）" % (exp, pages)
             if info.get("suspect"):
                 warn = "パスワード付き/破損ファイルの可能性。PDFの中身を確認してください"
             return {"ok": True, "pages": pages, "engine": eng.name, "warn": warn}
@@ -604,7 +683,7 @@ def run_gui(initial_paths=()):
     optf.pack(fill="x", padx=10)
 
     v_hidden = tk.BooleanVar(value=False)
-    v_fit = tk.BooleanVar(value=False)
+    v_fit = tk.BooleanVar(value=True)
     v_ignore = tk.BooleanVar(value=False)
     v_overwrite = tk.BooleanVar(value=False)
     v_outmode = tk.StringVar(value="same")
@@ -613,7 +692,7 @@ def run_gui(initial_paths=()):
 
     r1 = ttk.Frame(optf); r1.pack(fill="x")
     ttk.Checkbutton(r1, text="非表示のシート／スライドも含める", variable=v_hidden).pack(side="left")
-    ttk.Checkbutton(r1, text="Excel: 各シートを1ページに収める", variable=v_fit).pack(side="left", padx=12)
+    ttk.Checkbutton(r1, text="Excel: 1シートを1ページにする（おすすめ）", variable=v_fit).pack(side="left", padx=12)
     ttk.Checkbutton(r1, text="Excel: 印刷範囲を無視（シート全体）", variable=v_ignore).pack(side="left")
 
     r2 = ttk.Frame(optf); r2.pack(fill="x", pady=(8, 0))
@@ -764,7 +843,8 @@ def main():
     ap.add_argument("--out", help="保存先フォルダ（省略時は元ファイルと同じ場所）")
     ap.add_argument("-r", "--recursive", action="store_true", help="サブフォルダも含める")
     ap.add_argument("--hidden", action="store_true", help="非表示のシート/スライドも含める")
-    ap.add_argument("--fit", action="store_true", help="Excelの各シートを1ページに収める")
+    ap.add_argument("--fit", dest="fit", action="store_true", default=True, help="Excelの1シートを1ページにする（標準）")
+    ap.add_argument("--no-fit", dest="fit", action="store_false", help="Excelの改ページ設定どおりに出力（1シートが複数ページになることがある）")
     ap.add_argument("--ignore-print-area", action="store_true", help="Excelの印刷範囲を無視")
     ap.add_argument("--overwrite", action="store_true", help="同名PDFを上書き")
     ap.add_argument("--engine", choices=("auto", "office", "libreoffice"), default="auto")

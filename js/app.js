@@ -129,7 +129,14 @@ async function layout() {
     p._nat = nat;
     let orient = p.dataset.orient;
     if (p.dataset.kind !== 'ppt' && o.orient !== 'auto') orient = o.orient;
-    if (orient === 'auto') orient = nat.w > pageBox(o.paper, 'portrait').w * 1.02 ? 'landscape' : 'portrait';
+    if (orient === 'auto') {
+      if (p.dataset.fit === 'page') {
+        // 1ページに収める場合は、大きく表示できる向きを選ぶ
+        const bp = pageBox(o.paper, 'portrait'), bl = pageBox(o.paper, 'landscape');
+        const zp = Math.min(1, bp.w / nat.w, bp.h / nat.h), zl = Math.min(1, bl.w / nat.w, bl.h / nat.h);
+        orient = zl > zp * 1.05 ? 'landscape' : 'portrait';
+      } else orient = nat.w > pageBox(o.paper, 'portrait').w * 1.02 ? 'landscape' : 'portrait';
+    }
     p._orient = orient;
   }
   // 名前付きページ非対応のブラウザでは用紙の向きを1つに揃える

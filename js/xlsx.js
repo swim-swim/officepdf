@@ -439,7 +439,7 @@ async function renderSheet(zip, sh, wb, S, sst, theme, media, opt, uid) {
       const h = rowPt(r);
       if (!h) continue;
       y += h * 4 / 3;
-      const trc = [breaks.has(r - 1) && r > R.r1 && !(tMode === 'above' && isTitle) ? 'brk' : '', isTitle ? 'ttl' : ''].filter(Boolean).join(' ');
+      const trc = [fit !== 'page' && breaks.has(r - 1) && r > R.r1 && !(tMode === 'above' && isTitle) ? 'brk' : '', isTitle ? 'ttl' : ''].filter(Boolean).join(' ');
       let tr = `<tr style="height:${h}pt"${trc ? ` class="${trc}"` : ''}>`;
       for (let c = R.c1; c <= R.c2; c++) {
         if (colHidden[c]) continue;
